@@ -25,15 +25,18 @@ data/*.index
 sales.csv
 *.xlsx
 *.xls
+!data/*.csv
+
+# 前端
+node_modules/
+frontend/dist/
+npm-debug.log*
 
 # IDE / 编辑器
 .idea/
 .vscode/
 *.iml
 *.swp
-
-# 本地启动脚本
-start*.bat
 
 # 系统
 Thumbs.db

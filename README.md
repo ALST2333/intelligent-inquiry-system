@@ -92,12 +92,48 @@ inquiry-system/
 ├── rebuild_index.py        # 建索引（逐条）
 ├── rebuild_index_fast.py   # 建索引（批量编码，推荐）
 ├── download_bge_m3.py      # bge-m3 模型下载脚本（hf-mirror 镜像）
+├── start.bat               # Windows 一键启动
 ├── requirements.txt
 ├── .env.example
 ├── data/
 │   └── demo_parts.csv      # 示例物料数据（脱敏）
-└── static/
-    └── index.html
+├── docs/
+│   ├── DEPLOY.md           # 部署文档：环境、模型、索引、常见问题
+│   └── TEST_REPORT.md      # 测试报告：52,931 条记录下的功能与性能测试
+├── tests/                  # 验证脚本
+│   ├── test_system.py      # 端到端业务流程
+│   ├── test_search.py      # 检索接口
+│   ├── test_server.py      # 服务可用性
+│   ├── test_model.py       # 模型加载
+│   ├── test_model2.py
+│   └── test_bge_m3.py      # bge-m3 编码
+├── static/
+│   └── index.html          # 内置单页前端（由 FastAPI 直接托管）
+└── frontend/               # Vue 3 前后端分离前端
+    ├── package.json
+    ├── vite.config.js      # 开发代理 /api → localhost:8081
+    └── src/
+        ├── App.vue
+        ├── main.js
+        ├── router/index.js
+        ├── api/index.js
+        └── views/          # Parts / Suppliers / Inquiries / Quotations
+```
+
+## 前端
+
+仓库内提供两套前端，按需选用：
+
+| 前端 | 形态 | 说明 |
+| --- | --- | --- |
+| `static/index.html` | 内置单页 | 由 FastAPI 直接托管，零构建依赖，开箱即用 |
+| `frontend/` | Vue 3 SPA | Vue 3 + Vue Router + Element Plus + Axios，含物料 / 供应商 / 询价 / 报价四个管理页 |
+
+```bash
+cd frontend
+npm install
+npm run dev      # http://localhost:5173，/api 自动代理到后端 8081
+npm run build    # 生产构建，产物在 dist/
 ```
 
 ## 快速开始
@@ -119,6 +155,8 @@ python download_bge_m3.py
 python main.py
 # 访问 http://127.0.0.1:8081        接口文档 http://127.0.0.1:8081/docs
 ```
+
+Windows 下也可以直接双击 `start.bat`：脚本会自动释放被占用的 8081 端口并检查 Python 环境。
 
 ### 导入示例数据并建立索引
 
@@ -159,6 +197,12 @@ POST /api/search/intelligent
 | `DEVICE` | `cuda:0` 或 `cpu` |
 | `DENSE_TOP_K` / `RERANK_TOP_K` / `FINAL_TOP_K` | 三阶段候选数量 |
 | `HYBRID_ALPHA` / `ATTR_ALPHA` | 融合权重与属性重排权重 |
+
+## 文档与测试
+
+- [`docs/DEPLOY.md`](docs/DEPLOY.md) —— 部署说明：运行环境、模型准备、索引构建、参数调优与常见问题
+- [`docs/TEST_REPORT.md`](docs/TEST_REPORT.md) —— 在 52,931 条零件记录上的功能与性能测试报告
+- `tests/` —— 端到端流程、检索接口、模型加载、bge-m3 编码等验证脚本，按需单独运行
 
 ## 说明
 
