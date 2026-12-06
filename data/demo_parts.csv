@@ -1,0 +1,6 @@
+Code;Source;Name;Specification;Description;Unit;UnitText;UnitPrice;Factory;Supplier;OrderNo;Contract;ContractDate;Classification
+P001;ERP;螺栓M10;M10x50;碳钢材质;个;个;1.5;XX工厂;XX供应商;ORD001;CON001;2024-01-01;紧固件
+P002;ERP;法兰闸阀;PN25 DN20;不锈钢材质;个;个;250.00;XX阀门厂;XX供应商;ORD002;CON002;2024-02-15;阀门
+P003;ERP;不锈钢弯头;DN50;304不锈钢;个;个;85.00;XX管件厂;XX供应商;ORD003;CON003;2024-03-20;管件
+P004;ERP;离心泵;Q=10m3/h;铸铁材质;台;台;3500.00;XX泵业;XX供应商;ORD004;CON004;2024-04-10;泵类
+P005;ERP;电机;Y2-100L-4;铜线绕组;台;台;1200.00;XX电机厂;XX供应商;ORD005;CON005;2024-05-05;电机

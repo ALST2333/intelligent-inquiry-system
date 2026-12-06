@@ -35,9 +35,29 @@ async def root():
         <html><body><h1>智能询价系统</h1><p>服务运行中，请访问 <a href="/docs">API文档</a></p></body></html>
     """, status_code=200)
 
+import socket
+
+def get_local_ip():
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.settimeout(0)
+        s.connect(("8.8.8.8", 80))
+        ip = s.getsockname()[0]
+        s.close()
+        return ip
+    except Exception:
+        return "127.0.0.1"
+
 @app.on_event("startup")
 async def startup_event():
-    print("Starting up...")
+    local_ip = get_local_ip()
+    print("=" * 60)
+    print("      智能询价系统 - 服务已启动")
+    print("=" * 60)
+    print(f"  本机访问: http://localhost:8081")
+    print(f"  局域网访问: http://{local_ip}:8081")
+    print(f"  API文档: http://{local_ip}:8081/docs")
+    print("=" * 60)
     asyncio.create_task(init_vector_service_later())
 
 async def init_vector_service_later():

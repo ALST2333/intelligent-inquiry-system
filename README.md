@@ -1,113 +1,167 @@
 # 智能询价系统
 
-> **FastAPI + SQLAlchemy + 混合向量检索（bge-m3 dense / sparse / ColBERT + Qdrant）** 的物料询价检索系统。
+> **FastAPI + SQLAlchemy + Qdrant + bge-m3 + bge-reranker** 构建的企业询价系统。
 >
-> 输入一句自然语言询价（如「不锈钢弯头 DN50」），系统解析规格、材质与类别，检索历史价格库并做属性加权重排，返回最匹配的物料、单价与供应商。
+> 管理供应商、物料、询价单、报价单四类主数据，并提供一条 **9 步检索流水线**，把一句自然语言询价（如「304 不锈钢弯头 DN50」）映射到历史物料与价格记录。
 
-## 要解决的问题
+## 业务背景
 
-采购询价场景里，同一种物料在历史记录中的写法千差万别：
-
-```
-"不锈钢弯头" + "DN50"        （结构化字段）
-"304不锈钢90°弯头 DN50"      （描述里混着规格）
-"弯头 不锈钢 DN-50"          （写法不规范）
-```
-
-纯关键词匹配召回率低、排序粗糙，人工核价耗时长。本项目把询价记录做多粒度向量化，用**混合检索 + 属性加权重排**提升召回与排序质量。
-
-## 检索流程
+采购询价时，同一个物料在历史记录里的写法千差万别：
 
 ```
-用户查询："不锈钢弯头 DN50"
-   │
-   ├─ ① 查询解析  parse_query()
-   │     正则抽取规格（DN50 / M12x50 / Z41H-16C / SCH40 …）
-   │     关键词匹配材质（304 / 316 / 碳钢 …）与类别（管件 / 阀门 / 泵类 …）
-   │
-   ├─ ② 混合检索  hybrid_search()
-   │     ├─ dense   ：bge-m3 稠密向量，1024 维
-   │     ├─ sparse  ：词法权重稀疏向量，20000 维
-   │     └─ colbert ：多向量表示，128 维 × 序列长度
-   │     三种命名向量同存于 Qdrant 集合，按查询并行检索后融合
-   │
-   ├─ ③ 属性加权重排  attribute_rerank()
-   │     Final = α · spec_similarity + (1-α) · desc_similarity     (α 默认 0.6)
-   │     规格权重高于描述，避免长描述把不匹配的规格顶上来
-   │
-   └─ ④ 返回 Top-K 结果（物料名、规格、单价、厂家、供应商、匹配分）
+「不锈钢弯头」+「DN50」            ← 结构化字段
+「304不锈钢90°弯头 DN50」          ← 描述里混着规格
+「弯头 不锈钢 DN-50」              ← 写法不规范
 ```
+
+纯关键词匹配召回率低、排序粗，人工核价耗时长。本系统把物料做完备的多粒度向量化，再用「检索 → 融合 → 精排 → 属性重排」四级排序把候选收敛到 10 条。
+
+## 检索流水线（核心）
+
+`vector_service.search_parts()` 串联 9 个步骤，每步都有耗时统计：
+
+| 步骤 | 环节 | 实现 | 参数 |
+| --- | --- | --- | --- |
+| 1 | 查询解析 | `query_parser.parse_query()`：调用本地 **Ollama**（qwen2.5-coder）把自然语言拆成 Name / Specification / Description | — |
+| 2 | 名称标准化 | `query_parser.normalize_name()`：LLM 提取核心词，失败时回退正则归一化 | — |
+| 3 | 粗排召回 | `dense_searcher.dense_search()`：bge-m3 稠密向量在 Qdrant 中检索 | `DENSE_TOP_K=100` |
+| 4 | 混合融合 | `hybrid_fusion.hybrid_fusion()`：稠密分与稀疏词法分加权融合 | `HYBRID_ALPHA=0.5` |
+| 5 | 交叉编码精排 | `reranker.cross_encoder_rerank()`：**bge-reranker-v2-m3** CrossEncoder 对 query-候选对逐条打分 | `RERANK_TOP_K=20` |
+| 6 | 属性加权重排 | `attribute_reranker.attribute_rerank()`：`Final = α·spec_sim + (1-α)·desc_sim` | `ATTR_ALPHA=0.6` |
+| 7 | 结果输出 | 补全物料字段（单价、厂家、供应商） | `FINAL_TOP_K=10` |
+| 8 | 缓存 | `utils.SimpleCache`，按 query 的 md5 做 TTL 缓存 | `CACHE_TTL=3600` |
+| 9 | 异常兜底 | 模型/向量库不可用时降级，不阻塞主流程 | — |
+
+**向量化细节**（`dense_searcher.py`）：同一个 Qdrant 集合里并存三种命名向量，一次写入三路召回：
+
+| 向量 | 维度 | 作用 |
+| --- | --- | --- |
+| dense | 1024 | 语义相似（bge-m3） |
+| sparse | 20000 | 词法权重，处理型号、规格这类精确词 |
+| colbert | 128 × seq_len | 多向量细粒度匹配 |
+
+## 主要功能
+
+- **主数据管理**：供应商、物料、询价单、报价单的完整 CRUD（含编码自动生成、状态流转）
+- **智能检索**：`POST /api/search/intelligent`
+- **批量导入**：CSV / Excel 导入物料与供应商，自动识别分隔符（`;` `,` `\t`），支持 xlsx / xls
+- **模板下载**：一键导出 CSV 导入模板
+- **查询缓存**：同一 query 命中缓存直接返回，跳过整条流水线
+- **单页面前端**：`static/index.html` 提供搜索与结果展示
 
 ## 技术栈
 
 | 层次 | 技术选型 |
 | --- | --- |
-| Web 框架 | FastAPI |
-| ORM | SQLAlchemy 2.0 |
-| 数据库 | SQLite |
-| 向量库 | Qdrant（本地/服务端） |
-| 向量模型 | bge-m3（稠密 + 稀疏 + ColBERT 多向量） |
-| 前端 | 原生 HTML / CSS / JavaScript 单页面 |
+| Web 框架 | FastAPI 0.115 |
+| ORM / 数据库 | SQLAlchemy 2.0 + SQLite |
+| 向量库 | Qdrant（本地持久化或服务端） |
+| 向量模型 | BAAI/bge-m3（dense + sparse + ColBERT） |
+| 重排模型 | BAAI/bge-reranker-v2-m3（CrossEncoder） |
+| 本地 LLM | Ollama + qwen2.5-coder（查询解析） |
+| 前端 | 原生 HTML / CSS / JavaScript |
 
-## 模块说明
+## 数据模型
 
-| 模块 | 职责 | 运行依赖 |
-| --- | --- | --- |
-| `main.py` | FastAPI 入口、CORS、静态资源、启动时初始化向量服务 | 核心依赖 |
-| `routes.py` | REST 接口、查询解析、关键词打分（无模型时的兜底链路） | 核心依赖 |
-| `database.py` | ORM 模型 `inquiry_records`、示例数据初始化 | 核心依赖 |
-| `static/index.html` | 单页面前端（搜索框 + 结果表格） | 核心依赖 |
-| `dense_searcher.py` | Qdrant 集合初始化、bge-m3 编码、`dense / keyword / hybrid` 检索、批量写入 | 向量依赖 |
-| `attribute_reranker.py` | 属性加权重排（规格相似度与描述相似度加权） | 向量依赖 |
-| `rebuild_index_fast.py` | 批量编码重建向量索引（`BATCH_SIZE=64`） | 向量依赖 |
-| `utils.py` | 通用工具：`@timeit` 计时装饰器 | — |
+| 表 | 说明 |
+| --- | --- |
+| `supplier` | 供应商：编码、名称、联系人、联系方式、地址 |
+| `part` | 物料：编码、名称、规格型号、描述、分类、单位、单价、厂家、供应商 |
+| `inquiry` | 询价单：编码、物料、数量、状态、期限 |
+| `quotation` | 报价单：编码、关联询价单、供应商、单价、交期、有效期 |
 
-## 快速开始（零模型依赖）
+## 目录结构
 
-不装向量模型也能跑通完整查询链路，此时走 `routes.py` 中的关键词打分兜底逻辑：
+```
+inquiry-system/
+├── main.py                 # FastAPI 入口、静态资源、启动时初始化向量服务
+├── routes.py               # 28 个 REST 接口（CRUD / 检索 / 导入）
+├── models.py               # SQLAlchemy 模型：Supplier / Part / Inquiry / Quotation
+├── schemas.py              # Pydantic 请求响应模型
+├── crud.py                 # 数据访问层，含编码自动生成
+├── database.py             # 引擎与会话
+├── csv_service.py          # CSV / Excel 解析与导入、模板生成
+├── query_parser.py         # Step 1-2：Ollama 查询解析 + 正则兜底
+├── dense_searcher.py       # Step 3：bge-m3 三路向量 + Qdrant 检索
+├── hybrid_fusion.py        # Step 4：稠密/稀疏分数融合
+├── reranker.py             # Step 5：bge-reranker CrossEncoder 精排
+├── attribute_reranker.py   # Step 6：属性加权重排
+├── vector_service.py       # 检索流水线编排 + 缓存
+├── local_embedding.py      # 轻量本地 embedding 实现（无 GPU 时的降级方案）
+├── utils.py                # 计时装饰器、TTL 缓存、键与哈希工具
+├── rebuild_index.py        # 建索引（逐条）
+├── rebuild_index_fast.py   # 建索引（批量编码，推荐）
+├── download_bge_m3.py      # bge-m3 模型下载脚本（hf-mirror 镜像）
+├── requirements.txt
+├── .env.example
+├── data/
+│   └── demo_parts.csv      # 示例物料数据（脱敏）
+└── static/
+    └── index.html
+```
+
+## 快速开始
 
 ```bash
+# 1. 安装依赖
+python -m venv .venv
+.venv\Scripts\activate          # Linux/macOS: source .venv/bin/activate
 pip install -r requirements.txt
+
+# 2. 配置
+copy .env.example .env          # 无 GPU 时把 DEVICE 改成 cpu
+
+# 3. 准备模型（bge-m3 约 2.2 GB）
+python download_bge_m3.py
+# bge-reranker-v2-m3 需另外下载到 RERANKER_MODEL_PATH 指定的目录
+
+# 4. 启动
 python main.py
-# 访问 http://127.0.0.1:8081
-# 接口文档 http://127.0.0.1:8081/docs
+# 访问 http://127.0.0.1:8081        接口文档 http://127.0.0.1:8081/docs
 ```
 
-首次请求会自动建库并写入 15 条示例数据（管件、紧固件、泵类、阀门、管材、轴承、电缆等类别）。
-
-## 接口
-
-| 方法 | 路径 | 说明 |
-| --- | --- | --- |
-| POST | `/api/search/intelligent` | 智能检索，入参 `{"query": "不锈钢弯头 DN50"}` |
-| GET | `/api/records` | 记录列表，支持 `category`、`keyword` 过滤 |
-| GET | `/api/categories` | 全部分类 |
-| GET | `/api/health` | 健康检查 |
-
-## 启用向量检索（可选）
+### 导入示例数据并建立索引
 
 ```bash
-pip install -r requirements-vector.txt
+# 通过接口导入示例物料（也可在前端页面上传）
+curl -X POST http://127.0.0.1:8081/api/parts/import -F "file=@data/demo_parts.csv"
+
+# 建立向量索引
+python rebuild_index_fast.py
 ```
 
-准备 bge-m3 模型与 Qdrant 存储后，通过环境变量配置：
+## 接口一览
 
-| 环境变量 | 默认值 | 说明 |
-| --- | --- | --- |
-| `DEVICE` | `cuda:0` | 推理设备 |
-| `EMBED_MODEL_PATH` | `./bge-m3` | bge-m3 模型目录 |
-| `QDRANT_PATH` | 空 | Qdrant 本地存储路径，为空则连服务端 |
-| `ATTR_ALPHA` | `0.6` | 规格相似度在重排中的权重 |
-| `DATABASE_URL` | `sqlite:///./inquiry.db` | 元数据库 |
+| 资源 | 接口 |
+| --- | --- |
+| 供应商 | `GET/POST /api/suppliers`、`GET/PUT/DELETE /api/suppliers/{id}`、`POST /api/suppliers/import`、`GET /api/suppliers/import/template` |
+| 物料 | `GET/POST /api/parts`、`GET/PUT/DELETE /api/parts/{id}`、`POST /api/parts/import`、`GET /api/parts/import/template` |
+| 询价单 | `GET/POST /api/inquiries`、`GET/PUT/DELETE /api/inquiries/{id}`、`GET /api/inquiries/status/{status}` |
+| 报价单 | `GET/POST /api/quotations`、`GET/PUT/DELETE /api/quotations/{id}`、`GET /api/quotations/inquiry/{id}`、`GET /api/quotations/supplier/{id}` |
+| 智能检索 | `POST /api/search/intelligent` |
 
-```bash
-python rebuild_index_fast.py   # 批量编码、重建向量索引
-python main.py
+请求示例：
+
+```json
+POST /api/search/intelligent
+{ "query": "304 不锈钢弯头 DN50" }
 ```
+
+## 环境变量
+
+见 [`.env.example`](.env.example)，关键项：
+
+| 变量 | 说明 |
+| --- | --- |
+| `DATABASE_URL` | 元数据库连接串（默认 SQLite） |
+| `QDRANT_PATH` | Qdrant 本地持久化目录 |
+| `EMBED_MODEL_PATH` / `RERANKER_MODEL_PATH` | bge-m3 / bge-reranker 模型目录 |
+| `DEVICE` | `cuda:0` 或 `cpu` |
+| `DENSE_TOP_K` / `RERANK_TOP_K` / `FINAL_TOP_K` | 三阶段候选数量 |
+| `HYBRID_ALPHA` / `ATTR_ALPHA` | 融合权重与属性重排权重 |
 
 ## 说明
 
-- 本仓库是工程代码的**整理版**：出于数据合规考虑，未包含原始价格数据（来自第三方采购平台，仅本地使用）与向量索引文件；`init_sample_data()` 提供 15 条示例数据，可直接跑通查询链路。
-- 向量服务封装（`vector_service.py`）未随包提供，启动日志出现 `Failed to init vector service` 属预期，不影响关键词检索链路。
-- `utils.py` 为整理仓库时按 `@timeit` 调用点补全的最小实现。
-- 本地启动脚本 `start.bat` 含本机 Python 绝对路径，未纳入仓库。
+- 本仓库**不包含原始业务数据**：历史价格数据来自第三方采购平台，属于第三方商业数据，仅本地使用；`data/demo_parts.csv` 是脱敏后的示例数据（P001–P00x），足够跑通导入与检索链路。
+- 模型文件与向量索引（`bge-m3/`、`bge-reranker-v2-m3/`、`qdrant_data/`）体积大且可重建，已列入 `.gitignore`。
+- 未配置 Qdrant / 模型时，服务仍可启动，主数据 CRUD 接口正常工作，仅智能检索不可用。
