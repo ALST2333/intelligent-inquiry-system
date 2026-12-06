@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>智能询价系统</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: 'Microsoft YaHei', sans-serif; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); min-height: 100vh; }
+        .container { max-width: 1200px; margin: 0 auto; padding: 40px 20px; }
+        .header { text-align: center; color: white; margin-bottom: 40px; }
+        .header h1 { font-size: 36px; margin-bottom: 10px; }
+        .header p { font-size: 16px; opacity: 0.9; }
+        .search-box { background: white; border-radius: 12px; padding: 30px; box-shadow: 0 10px 40px rgba(0,0,0,0.15); margin-bottom: 30px; }
+        .search-box input { width: 70%; padding: 15px 20px; font-size: 16px; border: 2px solid #e0e0e0; border-radius: 8px; outline: none; transition: border-color 0.3s; }
+        .search-box input:focus { border-color: #667eea; }
+        .search-box button { width: 25%; padding: 15px; font-size: 16px; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; border: none; border-radius: 8px; cursor: pointer; transition: opacity 0.3s; }
+        .search-box button:hover { opacity: 0.9; }
+        .results { background: white; border-radius: 12px; padding: 30px; box-shadow: 0 10px 40px rgba(0,0,0,0.15); }
+        .results h2 { color: #333; margin-bottom: 20px; font-size: 22px; }
+        .results .loading { text-align: center; padding: 40px; color: #999; }
+        .results .empty { text-align: center; padding: 40px; color: #999; }
+        .table { width: 100%; border-collapse: collapse; }
+        .table th, .table td { padding: 12px 15px; text-align: left; border-bottom: 1px solid #eee; }
+        .table th { background: #f8f9fa; color: #666; font-weight: 600; font-size: 14px; }
+        .table td { font-size: 14px; color: #333; }
+        .table tr:hover { background: #f8f9fa; }
+        .score { color: #667eea; font-weight: 600; }
+        .highlight { background: #fff3cd; padding: 2px 4px; border-radius: 3px; }
+        .stats { margin-bottom: 20px; padding: 15px; background: #f8f9fa; border-radius: 8px; }
+        .stats span { margin-right: 20px; color: #666; font-size: 14px; }
+        .stats strong { color: #667eea; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>🔍 智能询价系统</h1>
+            <p>支持自然语言查询，百万级价格记录精准匹配</p>
+        </div>
+        <div class="search-box">
+            <input type="text" id="query" placeholder="请输入查询内容，如：不锈钢弯头 DN50、螺栓、离心泵..." value="">
+            <button onclick="search()">搜索</button>
+        </div>
+        <div class="results">
+            <h2>搜索结果</h2>
+            <div class="stats" id="stats" style="display:none;"></div>
+            <div id="content" class="empty">请输入查询内容开始搜索</div>
+        </div>
+    </div>
+    <script>
+        async function search() {
+            const query = document.getElementById('query').value.trim();
+            if (!query) { alert('请输入查询内容'); return; }
+            
+            const content = document.getElementById('content');
+            const stats = document.getElementById('stats');
+            
+            content.innerHTML = '<div class="loading">🔄 搜索中，请稍候...</div>';
+            stats.style.display = 'none';
+            
+            try {
+                const start = Date.now();
+                const response = await fetch('/api/search/intelligent', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ query })
+                });
+                const data = await response.json();
+                const elapsed = ((Date.now() - start) / 1000).toFixed(2);
+                
+                if (data.results && data.results.length > 0) {
+                    stats.innerHTML = `
+                        <span>解析名称: <strong>${data.normalized_name || data.parsed_query?.Name || 'N/A'}</strong></span>
+                        <span>命中结果: <strong>${data.results.length}条</strong></span>
+                        <span>耗时: <strong>${elapsed}秒</strong></span>
+                    `;
+                    stats.style.display = 'block';
+                    
+                    content.innerHTML = `
+                        <table class="table">
+                            <thead>
+                                <tr>
+                                    <th>物料名称</th>
+                                    <th>规格型号</th>
+                                    <th>描述</th>
+                                    <th>单价</th>
+                                    <th>厂家</th>
+                                    <th>供应商</th>
+                                    <th>匹配度</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                ${data.results.map(item => `
+                                    <tr>
+                                        <td>${item.part_name || item.Name || '-'}</td>
+                                        <td>${item.specification || item.Specification || '-'}</td>
+                                        <td>${item.description || item.Description || '-'}</td>
+                                        <td>¥${item.unit_price || item.UnitPrice || '-'}</td>
+                                        <td>${item.factory || item.Factory || '-'}</td>
+                                        <td>${item.supplier || item.Supplier || '-'}</td>
+                                        <td class="score">${item.score ? item.score.toFixed(4) : '0.0000'}</td>
+                                    </tr>
+                                `).join('')}
+                            </tbody>
+                        </table>
+                    `;
+                } else {
+                    content.innerHTML = '<div class="empty">😔 未找到匹配结果，请尝试其他关键词</div>';
+                }
+            } catch (error) {
+                content.innerHTML = `<div class="empty">❌ 搜索失败: ${error.message}</div>`;
+                console.error(error);
+            }
+        }
+        
+        document.getElementById('query').addEventListener('keypress', function(e) {
+            if (e.key === 'Enter') search();
+        });
+    </script>
+</body>
+</html>

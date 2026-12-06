@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+
+# 运行时产物
+*.db
+*.db-journal
+*.db-wal
+*.log
+
+# 数据与索引：不入库
+# 原始价格数据为第三方商业数据，仅本地使用；索引体积大且可重建
+sales.csv
+data/
+qdrant_storage/
+bge-m3/
+*.index
+
+# IDE / 编辑器
+.idea/
+.vscode/
+*.iml
+*.swp
+
+# 本地启动脚本（含本机绝对路径）
+start.bat
+
+# 系统
+Thumbs.db
+.DS_Store
+desktop.ini
